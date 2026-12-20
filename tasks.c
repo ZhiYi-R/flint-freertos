@@ -257,6 +257,10 @@ typedef struct tskTaskControlBlock       /* The old naming convention is used to
     #if ( portUSING_MPU_WRAPPERS == 1 )
         xMPU_SETTINGS xMPUSettings; /*< The MPU settings are defined as part of the port layer.  THIS MUST BE THE SECOND MEMBER OF THE TCB STRUCT. */
     #endif
+    #if ( portCONTEXT_REGS_IN_TCB == 1 )
+        volatile StackType_t * pxTopOfREGFrameStack;
+        uint32_t REGFrame[ portCONTEXT_FRAME_SIZE / sizeof( uint32_t ) ];
+    #endif
 
     ListItem_t xStateListItem;                  /*< The list that the state list item of a task is reference from denotes the state of that task (Ready, Blocked, Suspended ). */
     ListItem_t xEventListItem;                  /*< Used to reference a task from an event list. */
@@ -393,6 +397,25 @@ const volatile UBaseType_t uxTopUsedPriority = configMAX_PRIORITIES - 1U;
  * when the scheduler is unsuspended.  The pending ready list itself can only be
  * accessed from a critical section. */
 PRIVILEGED_DATA static volatile UBaseType_t uxSchedulerSuspended = ( UBaseType_t ) pdFALSE;
+#if ( configUSE_FAST_RESUME_ALL == 1 )
+    PRIVILEGED_DATA static volatile BaseType_t xDrainingPendedTicks = pdFALSE;
+
+    /* True while scheduler is explicitly suspended or pended ISR state has not yet been drained. */
+    static inline BaseType_t prvSchedulerEffectivelySuspended( void )
+    {
+        return ( ( uxSchedulerSuspended != ( UBaseType_t ) pdFALSE ) ||
+                 ( ( xDrainingPendedTicks == pdFALSE ) &&
+                   ( ( xPendedTicks != ( TickType_t ) 0U ) ||
+                     ( listLIST_IS_EMPTY( &xPendingReadyList ) == pdFALSE ) ) ) )
+               ? pdTRUE
+               : pdFALSE;
+    }
+#else
+    static inline BaseType_t prvSchedulerEffectivelySuspended( void )
+    {
+        return ( uxSchedulerSuspended != ( UBaseType_t ) pdFALSE ) ? pdTRUE : pdFALSE;
+    }
+#endif /* if ( configUSE_FAST_RESUME_ALL == 1 ) */
 
 #if ( configGENERATE_RUN_TIME_STATS == 1 )
 
@@ -763,16 +786,32 @@ static void prvAddNewTaskToReadyList( TCB_t * pxNewTCB ) PRIVILEGED_FUNCTION;
                 StackType_t * pxStack;
 
                 /* Allocate space for the stack used by the task being created. */
-                pxStack = pvPortMalloc( ( ( ( size_t ) usStackDepth ) * sizeof( StackType_t ) ) ); /*lint !e9079 All values returned by pvPortMalloc() have at least the alignment required by the MCU's stack and this allocation is the stack. */
+                #if ( configEXISTOS_ALIGN8_STACK == 1 )
+                    pxStack = pvPortMalloc( ( ( ( size_t ) usStackDepth ) * sizeof( StackType_t ) ) + 16U ); /*lint !e9079 All values returned by pvPortMalloc() have at least the alignment required by the MCU's stack and this allocation is the stack. */
+                #else
+                    pxStack = pvPortMalloc( ( ( ( size_t ) usStackDepth ) * sizeof( StackType_t ) ) ); /*lint !e9079 All values returned by pvPortMalloc() have at least the alignment required by the MCU's stack and this allocation is the stack. */
+                #endif
 
                 if( pxStack != NULL )
                 {
+                    #if ( configEXISTOS_ALIGN8_STACK == 1 )
+                        portPOINTER_SIZE_TYPE ulStackAddr = ( portPOINTER_SIZE_TYPE ) pxStack;
+                        while( ( ulStackAddr % 8U ) != 0U )
+                        {
+                            ulStackAddr++;
+                        }
+                        pxStack = ( StackType_t * ) ulStackAddr;
+                    #endif
+
                     /* Allocate space for the TCB. */
                     pxNewTCB = ( TCB_t * ) pvPortMalloc( sizeof( TCB_t ) ); /*lint !e9087 !e9079 All values returned by pvPortMalloc() have at least the alignment required by the MCU's stack, and the first member of TCB_t is always a pointer to the task's stack. */
 
                     if( pxNewTCB != NULL )
                     {
                         /* Store the stack location in the TCB. */
+                        #if ( portCONTEXT_REGS_IN_TCB == 1 )
+                            memset( pxNewTCB, 0, sizeof( TCB_t ) );
+                        #endif
                         pxNewTCB->pxStack = pxStack;
                     }
                     else
@@ -855,7 +894,11 @@ static void prvInitialiseNewTask( TaskFunction_t pxTaskCode,
      * by the port. */
     #if ( portSTACK_GROWTH < 0 )
         {
-            pxTopOfStack = &( pxNewTCB->pxStack[ ulStackDepth - ( uint32_t ) 1 ] );
+            #if ( configEXISTOS_ALIGN8_STACK == 1 )
+                pxTopOfStack = &( pxNewTCB->pxStack[ ulStackDepth - ( uint32_t ) 2 ] );
+            #else
+                pxTopOfStack = &( pxNewTCB->pxStack[ ulStackDepth - ( uint32_t ) 1 ] );
+            #endif
             pxTopOfStack = ( StackType_t * ) ( ( ( portPOINTER_SIZE_TYPE ) pxTopOfStack ) & ( ~( ( portPOINTER_SIZE_TYPE ) portBYTE_ALIGNMENT_MASK ) ) ); /*lint !e923 !e9033 !e9078 MISRA exception.  Avoiding casts between pointers and integers is not practical.  Size differences accounted for using portPOINTER_SIZE_TYPE type.  Checked by assert(). */
 
             /* Check the alignment of the calculated top of stack is correct. */
@@ -1046,7 +1089,13 @@ static void prvInitialiseNewTask( TaskFunction_t pxTaskCode,
                 }
             #else /* portHAS_STACK_OVERFLOW_CHECKING */
                 {
-                    pxNewTCB->pxTopOfStack = pxPortInitialiseStack( pxTopOfStack, pxTaskCode, pvParameters );
+                    #if ( portCONTEXT_REGS_IN_TCB == 1 )
+                        pxNewTCB->pxTopOfStack = pxTopOfStack;
+                        memset( pxNewTCB->REGFrame, 0xFE, portCONTEXT_FRAME_SIZE );
+                        pxNewTCB->pxTopOfREGFrameStack = pxPortInitialiseStack( pxNewTCB->REGFrame, pxTopOfStack, pxTaskCode, pvParameters );
+                    #else
+                        pxNewTCB->pxTopOfStack = pxPortInitialiseStack( pxTopOfStack, pxTaskCode, pvParameters );
+                    #endif
                 }
             #endif /* portHAS_STACK_OVERFLOW_CHECKING */
         }
@@ -1339,6 +1388,14 @@ static void prvAddNewTaskToReadyList( TCB_t * pxNewTCB )
 /*-----------------------------------------------------------*/
 
 #if ( INCLUDE_vTaskDelay == 1 )
+
+    void vTaskDelayInSWI( const TickType_t xTicksToDelay )
+    {
+        if( xTicksToDelay > ( TickType_t ) 0U )
+        {
+            prvAddCurrentTaskToDelayedList( xTicksToDelay, pdFALSE );
+        }
+    }
 
     void vTaskDelay( const TickType_t xTicksToDelay )
     {
@@ -1949,7 +2006,7 @@ static void prvAddNewTaskToReadyList( TCB_t * pxNewTCB )
                 traceTASK_RESUME_FROM_ISR( pxTCB );
 
                 /* Check the ready lists can be accessed. */
-                if( uxSchedulerSuspended == ( UBaseType_t ) pdFALSE )
+                if( prvSchedulerEffectivelySuspended() == pdFALSE )
                 {
                     /* Ready lists can be accessed so move the task from the
                      * suspended list to the ready list directly. */
@@ -2277,6 +2334,9 @@ BaseType_t xTaskResumeAll( void )
 
                     if( xPendedCounts > ( TickType_t ) 0U )
                     {
+                        #if ( configUSE_FAST_RESUME_ALL == 1 )
+                            xDrainingPendedTicks = pdTRUE;
+                        #endif
                         do
                         {
                             if( xTaskIncrementTick() != pdFALSE )
@@ -2292,6 +2352,9 @@ BaseType_t xTaskResumeAll( void )
                         } while( xPendedCounts > ( TickType_t ) 0U );
 
                         xPendedTicks = 0;
+                        #if ( configUSE_FAST_RESUME_ALL == 1 )
+                            xDrainingPendedTicks = pdFALSE;
+                        #endif
                     }
                     else
                     {
@@ -2324,6 +2387,47 @@ BaseType_t xTaskResumeAll( void )
     return xAlreadyYielded;
 }
 /*-----------------------------------------------------------*/
+
+#if ( configUSE_FAST_RESUME_ALL == 1 )
+void vTaskResumeAllFast( void )
+{
+    configASSERT( uxSchedulerSuspended );
+
+    /* Fast nested unlock: scheduler remains suspended, no critical section needed. */
+    if( uxSchedulerSuspended > ( UBaseType_t ) 1U )
+    {
+        --uxSchedulerSuspended;
+        return;
+    }
+
+    /* Single-core lock-free fast unlock for hot allocator paths (malloc/free):
+     * avoids SWI critical section (~99.9%+ of calls) when no tick or ISR-readied
+     * task arrived while suspended. prvSchedulerEffectivelySuspended() keeps ISRs
+     * and context switches deferred while pended work is non-empty, so any tick
+     * landing in the re-check window is safely drained via full xTaskResumeAll(). */
+    if( ( xPendedTicks == ( TickType_t ) 0U ) &&
+        ( listLIST_IS_EMPTY( &xPendingReadyList ) != pdFALSE ) &&
+        ( xYieldPending == pdFALSE ) )
+    {
+        uxSchedulerSuspended = ( UBaseType_t ) 0U;
+        __asm volatile( "" ::: "memory" );
+
+        if( ( xPendedTicks == ( TickType_t ) 0U ) &&
+            ( listLIST_IS_EMPTY( &xPendingReadyList ) != pdFALSE ) &&
+            ( xYieldPending == pdFALSE ) )
+        {
+            return;
+        }
+
+        vTaskSuspendAll();
+        ( void ) xTaskResumeAll();
+        return;
+    }
+
+    ( void ) xTaskResumeAll();
+}
+/*-----------------------------------------------------------*/
+#endif /* if ( configUSE_FAST_RESUME_ALL == 1 ) */
 
 TickType_t xTaskGetTickCount( void )
 {
@@ -2740,7 +2844,7 @@ BaseType_t xTaskIncrementTick( void )
      * tasks to be unblocked. */
     traceTASK_INCREMENT_TICK( xTickCount );
 
-    if( uxSchedulerSuspended == ( UBaseType_t ) pdFALSE )
+    if( prvSchedulerEffectivelySuspended() == pdFALSE )
     {
         /* Minor optimisation.  The tick count cannot change in this
          * block. */
@@ -3016,7 +3120,7 @@ BaseType_t xTaskIncrementTick( void )
 
 void vTaskSwitchContext( void )
 {
-    if( uxSchedulerSuspended != ( UBaseType_t ) pdFALSE )
+    if( prvSchedulerEffectivelySuspended() != pdFALSE )
     {
         /* The scheduler is currently suspended - do not allow a context
          * switch. */
@@ -3191,7 +3295,7 @@ BaseType_t xTaskRemoveFromEventList( const List_t * const pxEventList )
     configASSERT( pxUnblockedTCB );
     ( void ) uxListRemove( &( pxUnblockedTCB->xEventListItem ) );
 
-    if( uxSchedulerSuspended == ( UBaseType_t ) pdFALSE )
+    if( prvSchedulerEffectivelySuspended() == pdFALSE )
     {
         ( void ) uxListRemove( &( pxUnblockedTCB->xStateListItem ) );
         prvAddTaskToReadyList( pxUnblockedTCB );
@@ -5066,7 +5170,7 @@ TickType_t uxTaskResetEventItemValue( void )
                 /* The task should not have been on an event list. */
                 configASSERT( listLIST_ITEM_CONTAINER( &( pxTCB->xEventListItem ) ) == NULL );
 
-                if( uxSchedulerSuspended == ( UBaseType_t ) pdFALSE )
+                if( prvSchedulerEffectivelySuspended() == pdFALSE )
                 {
                     ( void ) uxListRemove( &( pxTCB->xStateListItem ) );
                     prvAddTaskToReadyList( pxTCB );
@@ -5157,7 +5261,7 @@ TickType_t uxTaskResetEventItemValue( void )
                 /* The task should not have been on an event list. */
                 configASSERT( listLIST_ITEM_CONTAINER( &( pxTCB->xEventListItem ) ) == NULL );
 
-                if( uxSchedulerSuspended == ( UBaseType_t ) pdFALSE )
+                if( prvSchedulerEffectivelySuspended() == pdFALSE )
                 {
                     ( void ) uxListRemove( &( pxTCB->xStateListItem ) );
                     prvAddTaskToReadyList( pxTCB );

@@ -125,9 +125,16 @@
                                              TaskFunction_t pxCode,
                                              void * pvParameters ) PRIVILEGED_FUNCTION;
     #else
-        StackType_t * pxPortInitialiseStack( StackType_t * pxTopOfStack,
-                                             TaskFunction_t pxCode,
-                                             void * pvParameters ) PRIVILEGED_FUNCTION;
+        #if ( portCONTEXT_REGS_IN_TCB == 1 )
+            StackType_t * pxPortInitialiseStack( StackType_t * pxREGSFrameStack,
+                                                 StackType_t * pxTopOfStack,
+                                                 TaskFunction_t pxCode,
+                                                 void * pvParameters ) PRIVILEGED_FUNCTION;
+        #else
+            StackType_t * pxPortInitialiseStack( StackType_t * pxTopOfStack,
+                                                 TaskFunction_t pxCode,
+                                                 void * pvParameters ) PRIVILEGED_FUNCTION;
+        #endif
     #endif
 #endif /* if ( portUSING_MPU_WRAPPERS == 1 ) */
 
@@ -175,6 +182,7 @@ void vPortGetHeapStats( HeapStats_t * pxHeapStats );
  */
 void * pvPortMalloc( size_t xSize ) PRIVILEGED_FUNCTION;
 void vPortFree( void * pv ) PRIVILEGED_FUNCTION;
+void * pvPortRealloc( void * pv, size_t size ) PRIVILEGED_FUNCTION;
 void vPortInitialiseBlocks( void ) PRIVILEGED_FUNCTION;
 size_t xPortGetFreeHeapSize( void ) PRIVILEGED_FUNCTION;
 size_t xPortGetMinimumEverFreeHeapSize( void ) PRIVILEGED_FUNCTION;

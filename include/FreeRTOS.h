@@ -896,6 +896,16 @@
     #define configSUPPORT_DYNAMIC_ALLOCATION    1
 #endif
 
+#ifndef portCONTEXT_REGS_IN_TCB
+    #define portCONTEXT_REGS_IN_TCB    0
+#endif
+#ifndef configUSE_FAST_RESUME_ALL
+    #define configUSE_FAST_RESUME_ALL  0
+#endif
+#ifndef configEXISTOS_ALIGN8_STACK
+    #define configEXISTOS_ALIGN8_STACK 0
+#endif
+
 #ifndef configSTACK_DEPTH_TYPE
 
 /* Defaults to uint16_t for backward compatibility, but can be overridden
@@ -1166,6 +1176,9 @@ typedef struct xSTATIC_TCB
     void * pxDummy1;
     #if ( portUSING_MPU_WRAPPERS == 1 )
         xMPU_SETTINGS xDummy2;
+    #endif
+    #if ( portCONTEXT_REGS_IN_TCB == 1 )
+        UBaseType_t uxDummy2[ 1 + portCONTEXT_FRAME_SIZE / sizeof( UBaseType_t ) ];
     #endif
     StaticListItem_t xDummy3[ 2 ];
     UBaseType_t uxDummy5;
