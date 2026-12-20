@@ -902,8 +902,8 @@
 #ifndef configUSE_FAST_RESUME_ALL
     #define configUSE_FAST_RESUME_ALL  0
 #endif
-#ifndef configEXISTOS_ALIGN8_STACK
-    #define configEXISTOS_ALIGN8_STACK 0
+#ifndef configFLINTOS_ALIGN8_STACK
+    #define configFLINTOS_ALIGN8_STACK 0
 #endif
 
 #ifndef configSTACK_DEPTH_TYPE

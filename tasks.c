@@ -786,7 +786,7 @@ static void prvAddNewTaskToReadyList( TCB_t * pxNewTCB ) PRIVILEGED_FUNCTION;
                 StackType_t * pxStack;
 
                 /* Allocate space for the stack used by the task being created. */
-                #if ( configEXISTOS_ALIGN8_STACK == 1 )
+                #if ( configFLINTOS_ALIGN8_STACK == 1 )
                     pxStack = pvPortMalloc( ( ( ( size_t ) usStackDepth ) * sizeof( StackType_t ) ) + 16U ); /*lint !e9079 All values returned by pvPortMalloc() have at least the alignment required by the MCU's stack and this allocation is the stack. */
                 #else
                     pxStack = pvPortMalloc( ( ( ( size_t ) usStackDepth ) * sizeof( StackType_t ) ) ); /*lint !e9079 All values returned by pvPortMalloc() have at least the alignment required by the MCU's stack and this allocation is the stack. */
@@ -794,7 +794,7 @@ static void prvAddNewTaskToReadyList( TCB_t * pxNewTCB ) PRIVILEGED_FUNCTION;
 
                 if( pxStack != NULL )
                 {
-                    #if ( configEXISTOS_ALIGN8_STACK == 1 )
+                    #if ( configFLINTOS_ALIGN8_STACK == 1 )
                         portPOINTER_SIZE_TYPE ulStackAddr = ( portPOINTER_SIZE_TYPE ) pxStack;
                         while( ( ulStackAddr % 8U ) != 0U )
                         {
@@ -894,7 +894,7 @@ static void prvInitialiseNewTask( TaskFunction_t pxTaskCode,
      * by the port. */
     #if ( portSTACK_GROWTH < 0 )
         {
-            #if ( configEXISTOS_ALIGN8_STACK == 1 )
+            #if ( configFLINTOS_ALIGN8_STACK == 1 )
                 pxTopOfStack = &( pxNewTCB->pxStack[ ulStackDepth - ( uint32_t ) 2 ] );
             #else
                 pxTopOfStack = &( pxNewTCB->pxStack[ ulStackDepth - ( uint32_t ) 1 ] );
